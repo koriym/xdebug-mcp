@@ -29,23 +29,82 @@ final class CachegrindAnalyzerTest extends TestCase
         $analyzer = new CachegrindAnalyzer();
         $result = $analyzer->analyze($this->fixture);
 
-        $this->assertSame(31, $result['total_lines']);
+        $this->assertSame(54, $result['total_lines']);
         $this->assertSame(5, $result['functions_count']);
-        $this->assertSame(3, $result['user_functions']);
-        $this->assertSame(2, $result['internal_functions']);
-        $this->assertSame(2, $result['total_calls']);
-        $this->assertSame(1.235, $result['execution_time_ms']);
+        $this->assertSame(2, $result['user_functions']);
+        $this->assertSame(3, $result['internal_functions']);
+        $this->assertSame(5, $result['total_calls']);
+        $this->assertSame(0.89, $result['execution_time_ms']);
         $this->assertSame(2.0, $result['peak_memory_mb']);
         $this->assertSame(1, $result['file_io_operations']);
         $this->assertSame(0, $result['database_operations']);
         $this->assertSame([], $result['optimization_suggestions']);
 
         $functions = array_column($result['bottleneck_functions'], 'function');
-        $this->assertSame(['{main}', 'main', 'process', 'fopen', 'php::strlen'], $functions);
+        $this->assertSame(['{main}', 'main', 'process', 'php::fopen', 'php::strlen'], $functions);
+        $this->assertSame(
+            ['function' => '{main}', 'percentage' => 44.9, 'time_ms' => 0.4, 'calls' => 1, 'inclusive_percentage' => 100.0, 'inclusive_ms' => 0.89],
+            $result['bottleneck_functions'][0],
+        );
+    }
 
-        $main = $result['bottleneck_functions'][0];
-        $this->assertSame(54.9, $main['percentage']);
-        $this->assertSame(0.5, $main['time_ms']);
+    #[Test]
+    public function inclusiveCostKeepsExcludedVendorCallees(): void
+    {
+        $analyzer = new CachegrindAnalyzer();
+        $result = $analyzer->analyze($this->fixture);
+
+        $functions = array_column($result['top_inclusive'], 'function');
+        $this->assertSame(['main', 'process', 'php::fopen', 'php::strlen'], $functions);
+        $this->assertSame(55.1, $result['top_inclusive'][0]['inclusive_percentage']);
+        $this->assertSame(0.49, $result['top_inclusive'][0]['inclusive_ms']);
+    }
+
+    #[Test]
+    public function countsRecursiveCallsOnce(): void
+    {
+        $fixture = dirname(__DIR__, 2) . '/fixtures/cachegrind_recursion_test.out';
+        $analyzer = new CachegrindAnalyzer();
+        $result = $analyzer->analyze($fixture);
+
+        $inclusive = array_column($result['top_inclusive'], 'inclusive_percentage', 'function');
+        $calls = array_column($result['top_inclusive'], 'calls', 'function');
+
+        $this->assertSame(['f' => 73.2, 'a' => 14.6, 'b' => 7.3], $inclusive);
+        $this->assertSame(['f' => 3, 'a' => 2, 'b' => 1], $calls);
+    }
+
+    #[Test]
+    public function listsFunctionsNamedLikeFileInclusions(): void
+    {
+        $fixture = dirname(__DIR__, 2) . '/fixtures/cachegrind_inclusion_test.out';
+        $analyzer = new CachegrindAnalyzer();
+        $result = $analyzer->analyze($fixture);
+
+        $this->assertSame(['Loader->includeFiles'], array_column($result['top_inclusive'], 'function'));
+        $this->assertSame(1, $result['user_functions']);
+    }
+
+    #[Test]
+    public function warnsWhenCallsAreOutOfOrder(): void
+    {
+        $fixture = dirname(__DIR__, 2) . '/fixtures/cachegrind_out_of_order_test.out';
+        $analyzer = new CachegrindAnalyzer();
+        $result = $analyzer->analyze($fixture);
+
+        $this->assertArrayHasKey('warning', $result);
+        $this->assertArrayNotHasKey('warning', $analyzer->analyze($this->fixture));
+    }
+
+    #[Test]
+    public function returnsEmptyListsWhenNoTimeWasRecorded(): void
+    {
+        $fixture = dirname(__DIR__, 2) . '/fixtures/cachegrind_zero_test.out';
+        $analyzer = new CachegrindAnalyzer();
+        $result = $analyzer->analyze($fixture);
+
+        $this->assertSame([], $result['bottleneck_functions']);
+        $this->assertSame([], $result['top_inclusive']);
     }
 
     #[Test]
@@ -55,8 +114,8 @@ final class CachegrindAnalyzerTest extends TestCase
         $result = $analyzer->analyze($this->fixture, 'test/*');
 
         $this->assertSame(6, $result['functions_count']);
-        $this->assertSame(4, $result['user_functions']);
-        $this->assertSame(2, $result['internal_functions']);
+        $this->assertSame(3, $result['user_functions']);
+        $this->assertSame(3, $result['internal_functions']);
 
         $functions = array_column($result['bottleneck_functions'], 'function');
         $this->assertContains('Test\\Package\\Helper::help', $functions);
@@ -91,8 +150,6 @@ final class CachegrindAnalyzerTest extends TestCase
     #[Test]
     public function resolvesBareFunctionAliasReferences(): void
     {
-        // Callgrind name compression: costs under a bare fn=(N) reference must
-        // accumulate onto the function defined earlier by fn=(N) name.
         $fixture = dirname(__DIR__, 2) . '/fixtures/cachegrind_alias_test.out';
         $analyzer = new CachegrindAnalyzer();
         $result = $analyzer->analyze($fixture);
@@ -104,9 +161,9 @@ final class CachegrindAnalyzerTest extends TestCase
         $functions = array_column($result['bottleneck_functions'], 'function');
         $this->assertSame(['Service::run', 'Service::helper', 'php::strlen'], $functions);
 
-        // 50000 (definition) + 20000 + 5000 (bare alias references) = 75000 * 10ns = 0.75ms
         $run = $result['bottleneck_functions'][0];
         $this->assertSame(0.75, $run['time_ms']);
+        $this->assertSame(3, $run['calls']);
     }
 
     #[Test]

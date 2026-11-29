@@ -170,7 +170,12 @@ function generateEnhancedProfileData(string $profileFile, array $stats, bool $js
             'file_io' => $stats['file_io_operations'],
             'db_queries' => $stats['database_operations'],
             'bottlenecks' => $stats['bottleneck_functions'],
+            'top_inclusive' => $stats['top_inclusive'],
         ];
+
+        if (isset($stats['warning'])) {
+            $result['warning'] = $stats['warning'];
+        }
 
         if ($context !== null) {
             $result['context'] = $context;
@@ -197,7 +202,9 @@ function generateEnhancedProfileData(string $profileFile, array $stats, bool $js
         'file_io_operations' => $stats['file_io_operations'],
         'database_operations' => $stats['database_operations'],
         'bottleneck_functions' => $stats['bottleneck_functions'],
+        'top_inclusive' => $stats['top_inclusive'],
         'optimization_suggestions' => $stats['optimization_suggestions'],
+        'warning' => $stats['warning'] ?? null,
     ];
 
     if ($context !== null) {
@@ -235,20 +242,32 @@ function displayHumanReadableProfile(array $result): void
         echo "🗃️ Database: {$result['database_operations']} queries\n";
     }
 
-    if (!empty($result['bottleneck_functions'])) {
-        echo "🎯 Top functions:\n";
-        foreach ($result['bottleneck_functions'] as $func) {
-            $label = "{$func['function']} ({$func['percentage']}%)";
-            if (isset($func['time_ms'])) {
-                $label .= " {$func['time_ms']}ms";
-            }
-
-            echo "   {$label}\n";
-        }
+    if ($result['warning'] !== null) {
+        echo "⚠️ {$result['warning']}\n";
     }
+
+    displayTopFunctions('🎯 Top functions by self time:', $result['bottleneck_functions'], 'percentage', 'time_ms');
+    displayTopFunctions('🌳 Top functions including callees:', $result['top_inclusive'], 'inclusive_percentage', 'inclusive_ms');
 
     echo "\n💡 claude \"Analyze {$result['profile_file']}\"\n";
     echo "💡 kcachegrind {$result['profile_file']}\n";
+}
+
+function displayTopFunctions(string $title, array $functions, string $percentageKey, string $timeKey): void
+{
+    if ($functions === []) {
+        return;
+    }
+
+    echo "{$title}\n";
+    foreach ($functions as $func) {
+        $label = "{$func['function']} ({$func[$percentageKey]}%)";
+        if (isset($func[$timeKey])) {
+            $label .= " {$func[$timeKey]}ms";
+        }
+
+        echo "   {$label}, {$func['calls']} calls\n";
+    }
 }
 
 exit($exitCode);

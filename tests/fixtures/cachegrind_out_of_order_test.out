@@ -1,0 +1,21 @@
+version: 1
+creator: xdebug 3.4.0 (PHP 8.4.23) (test fixture)
+cmd: /project/tests/fixtures/cachegrind_out_of_order_test.php
+part: 1
+positions: line
+
+events: Time_(10ns) Memory_(bytes)
+
+fl=(1) /project/tests/fixtures/cachegrind_out_of_order_test.php
+fn=(1) a
+3 100 0
+
+fl=(1)
+fn=(2) {main}
+1 50 0
+cfl=(1)
+cfn=(3) b
+calls=1 0 0
+9 100 0
+
+summary: 150 0

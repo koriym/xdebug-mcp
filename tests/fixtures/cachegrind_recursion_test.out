@@ -1,0 +1,61 @@
+version: 1
+creator: xdebug 3.4.0 (PHP 8.4.23) (test fixture)
+cmd: /project/tests/fixtures/cachegrind_recursion_test.php
+part: 1
+positions: line
+
+events: Time_(10ns) Memory_(bytes)
+
+fl=(1) /project/tests/fixtures/cachegrind_recursion_test.php
+fn=(1) f
+3 100 0
+
+fl=(1)
+fn=(1)
+3 100 0
+cfl=(1)
+cfn=(1)
+calls=1 0 0
+4 100 0
+
+fl=(1)
+fn=(1)
+3 100 0
+cfl=(1)
+cfn=(1)
+calls=1 0 0
+4 200 0
+
+fl=(1)
+fn=(2) a
+8 10 0
+
+fl=(1)
+fn=(3) b
+12 20 0
+cfl=(1)
+cfn=(2)
+calls=1 0 0
+13 10 0
+
+fl=(1)
+fn=(2)
+8 30 0
+cfl=(1)
+cfn=(3)
+calls=1 0 0
+9 30 0
+
+fl=(1)
+fn=(4) {main}
+1 50 0
+cfl=(1)
+cfn=(1)
+calls=1 0 0
+16 300 0
+cfl=(1)
+cfn=(2)
+calls=1 0 0
+17 60 0
+
+summary: 410 0
