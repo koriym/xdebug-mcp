@@ -109,6 +109,14 @@ final class CachegrindAnalyzerTest extends TestCase
     }
 
     #[Test]
+    public function doesNotWarnAboutACommentBeforeTheHeader(): void
+    {
+        $fixture = dirname(__DIR__, 2) . '/fixtures/cachegrind_comment_header_test.out';
+
+        $this->assertArrayNotHasKey('warning', (new CachegrindAnalyzer())->analyze($fixture));
+    }
+
+    #[Test]
     public function returnsEmptyListsWhenNoTimeWasRecorded(): void
     {
         $fixture = dirname(__DIR__, 2) . '/fixtures/cachegrind_zero_test.out';

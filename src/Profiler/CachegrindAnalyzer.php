@@ -41,6 +41,7 @@ use function str_replace;
 use function str_starts_with;
 use function strlen;
 use function strpos;
+use function strrpos;
 use function substr;
 use function substr_count;
 use function trim;
@@ -175,8 +176,8 @@ final class CachegrindAnalyzer
             'optimization_suggestions' => [],
         ];
 
-        [$timeColumn, $memoryColumn, $timeToMs] = $this->readEvents($handle);
-        $stats['total_lines'] = $this->countLines($handle);
+        [$stats['total_lines'], $eventsOffset] = $this->scanLines($handle);
+        [$timeColumn, $memoryColumn, $timeToMs] = $this->readEvents($handle, $eventsOffset);
 
         $summaryTime = null;
         $measuredMemoryMb = null;
@@ -200,12 +201,12 @@ final class CachegrindAnalyzer
             }
 
             if ($partStarted) {
-                if (! str_starts_with($line, self::NEW_PROFILE)) {
-                    $multipleRuns = true;
-                    break;
+                if (str_starts_with($line, self::NEW_PROFILE)) {
+                    continue;
                 }
 
-                continue;
+                $multipleRuns = ! str_starts_with($line, '#');
+                break;
             }
 
             if (preg_match(self::COST_LINE, $line)) {
@@ -355,20 +356,14 @@ final class CachegrindAnalyzer
      *
      * @return array{int, int|null, float|null} time column, memory column, milliseconds per time unit
      */
-    private function readEvents($handle): array
+    private function readEvents($handle, int|null $offset): array
     {
         $timeColumn = 0;
         $memoryColumn = null;
         $timeToMs = null;
-        while (($line = fgets($handle)) !== false) {
-            if (str_starts_with($line, 'fn=')) {
-                break;
-            }
-
-            if (! str_starts_with($line, 'events:')) {
-                continue;
-            }
-
+        if ($offset !== null) {
+            fseek($handle, $offset);
+            $line = (string) fgets($handle);
             $columns = preg_split('/\s+/', trim(substr($line, strlen('events:'))));
             foreach ($columns ?: [] as $i => $col) {
                 if (preg_match('/^Time_\((\d*)(ns|us|µs|ms|s)\)$/', $col, $unit)) {
@@ -380,23 +375,39 @@ final class CachegrindAnalyzer
                     $memoryColumn = $i;
                 }
             }
-
-            break;
         }
 
         return [$timeColumn, $memoryColumn, $timeToMs];
     }
 
-    /** @param resource $handle */
-    private function countLines($handle): int
+    /**
+     * The last `events:` line belongs to the last run, the one analyzed.
+     *
+     * @param resource $handle
+     *
+     * @return array{int, int|null} line count, offset of the last `events:` line
+     */
+    private function scanLines($handle): array
     {
         rewind($handle);
         $newlines = 0;
+        $eventsOffset = null;
+        $tail = "\n";
+        $tailStart = -1;
         while (! feof($handle)) {
-            $newlines += substr_count((string) fread($handle, self::CHUNK_SIZE), "\n");
+            $chunk = (string) fread($handle, self::CHUNK_SIZE);
+            $newlines += substr_count($chunk, "\n");
+            $buffer = $tail . $chunk;
+            $found = strrpos($buffer, "\nevents:");
+            if ($found !== false) {
+                $eventsOffset = $tailStart + $found + 1;
+            }
+
+            $tail = substr($buffer, -strlen("\nevents:"));
+            $tailStart += strlen($buffer) - strlen($tail);
         }
 
-        return $newlines + 1;
+        return [$newlines + 1, $eventsOffset];
     }
 
     /**
