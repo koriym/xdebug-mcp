@@ -3,28 +3,51 @@ creator: xdebug 3.4.0 (PHP 8.4.23) (test fixture)
 cmd: /project/tests/fixtures/cachegrind_test.php
 part: 1
 positions: line
+
 events: Time_(10ns) Memory_(bytes)
-summary: 123456 2097152
+
 fl=(1) php:internal
 fn=(1) php::strlen
 10 1000 1024
-fl=(2) /project/tests/fixtures/cachegrind_test.php
-fn=(2) {main}
-20 40000 1048576
-cfn=(3) main
-calls=1
-21 10000 524288
-fn=(3) main
-30 30000 524288
-fl=(3) /project/vendor/test/package/src/Helper.php
-fn=(4) Test\Package\Helper::help
+
+fl=(2) /project/vendor/test/package/src/Helper.php
+fn=(2) Test\Package\Helper::help
 40 10000 2048
-fl=(2)
-fn=(5) process
-50 5000 1024
-cfn=(6) fopen
-calls=1
-51 2000 512
+
 fl=(1)
-fn=(6) fopen
+fn=(3) php::fopen
 60 3000 512
+
+fl=(3) /project/tests/fixtures/cachegrind_test.php
+fn=(4) process
+50 5000 1024
+cfl=(1)
+cfn=(3)
+calls=1 0 0
+51 3000 512
+
+fl=(3)
+fn=(5) main
+30 30000 524288
+cfl=(1)
+cfn=(1)
+calls=1 0 0
+31 1000 1024
+cfl=(2)
+cfn=(2)
+calls=1 0 0
+32 10000 2048
+cfl=(3)
+cfn=(4)
+calls=1 0 0
+33 8000 1536
+
+fl=(3)
+fn=(6) {main}
+1 40000 1048576
+cfl=(3)
+cfn=(5)
+calls=1 0 0
+21 49000 528896
+
+summary: 89000 2097152

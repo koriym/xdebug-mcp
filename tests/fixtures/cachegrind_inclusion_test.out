@@ -1,0 +1,29 @@
+version: 1
+creator: xdebug 3.4.0 (PHP 8.4.23) (test fixture)
+cmd: /project/tests/fixtures/cachegrind_inclusion_test.php
+part: 1
+positions: line
+
+events: Time_(10ns) Memory_(bytes)
+
+fl=(1) /project/src/config.php
+fn=(1) include::/project/src/config.php
+1 300 0
+
+fl=(2) /project/src/Loader.php
+fn=(2) Loader->includeFiles
+5 200 0
+cfl=(1)
+cfn=(1)
+calls=1 0 0
+6 300 0
+
+fl=(3) /project/tests/fixtures/cachegrind_inclusion_test.php
+fn=(3) {main}
+1 100 0
+cfl=(2)
+cfn=(2)
+calls=1 0 0
+2 500 0
+
+summary: 600 0
