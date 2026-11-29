@@ -32,8 +32,10 @@ use function hash_update;
 use function implode;
 use function in_array;
 use function is_readable;
+use function ltrim;
 use function min;
 use function preg_match;
+use function preg_match_all;
 use function preg_split;
 use function rewind;
 use function round;
@@ -47,6 +49,7 @@ use function substr_count;
 use function trim;
 
 use const ARRAY_FILTER_USE_KEY;
+use const PREG_OFFSET_CAPTURE;
 use const SEEK_END;
 
 /**
@@ -96,13 +99,19 @@ final class CachegrindAnalyzer
         'sqlite_query',
     ];
 
-    private const CHUNK_SIZE = 1048576;
-    private const BACKWARD_CHUNK_SIZE = 65536;
+    private const CHUNK_SIZE = 65536;
+    private const SCAN_CHUNK_SIZE = 1048576;
     private const NEW_PROFILE = '==== NEW PROFILING FILE';
     private const MULTIPLE_RUNS = 'The file holds several profiled runs; only the last one was analyzed.';
 
     /** @var array<int, string> */
     private array $names = [];
+
+    /** @var array<string, int> Uncompressed function name => id */
+    private array $plainFunctions = [];
+
+    /** @var array<string, int> Uncompressed file path => id */
+    private array $plainFiles = [];
 
     /** @var array<int, int> Function id => file id */
     private array $fileIds = [];
@@ -152,6 +161,8 @@ final class CachegrindAnalyzer
 
         $this->names = [];
         $this->fileIds = [];
+        $this->plainFunctions = [];
+        $this->plainFiles = [];
         $this->filePaths = [];
         $this->selfCost = [];
         $this->inclusiveCost = [];
@@ -190,7 +201,7 @@ final class CachegrindAnalyzer
         $expected = null;
         $pendingCost = null;
         $definedCallee = null;
-        $definedFunction = null;
+        $awaitingFile = [];
 
         // Xdebug writes a call's block after the blocks of its callees, so reading
         // backwards visits every caller before its callees.
@@ -201,11 +212,11 @@ final class CachegrindAnalyzer
             }
 
             if ($partStarted) {
-                if (str_starts_with($line, self::NEW_PROFILE)) {
+                if (str_starts_with($line, self::NEW_PROFILE) || str_starts_with($line, '#')) {
                     continue;
                 }
 
-                $multipleRuns = ! str_starts_with($line, '#');
+                $multipleRuns = true;
                 break;
             }
 
@@ -226,42 +237,51 @@ final class CachegrindAnalyzer
             $self += $pendingCost ?? 0;
             $pendingCost = null;
 
-            if (preg_match('/^cfn=\((\d+)\)(?:\s+(.+))?$/', $line, $m)) {
+            if (str_starts_with($line, 'cfn=')) {
+                [$id, $name] = $this->reference(substr($line, 4), $this->plainFunctions);
                 $expected ??= hash_init('xxh3');
-                hash_update($expected, $m[1] . ',');
-                if (isset($m[2])) {
-                    $this->names[(int) $m[1]] = $m[2];
-                    $definedCallee = (int) $m[1];
+                hash_update($expected, $id . ',');
+                if ($name !== null) {
+                    $this->names[$id] = $name;
+                    $definedCallee = $id;
                 }
 
                 continue;
             }
 
-            if (preg_match('/^(c?)fl=\((\d+)\)(?:\s+(.+))?$/', $line, $m)) {
-                if (isset($m[3])) {
-                    $this->filePaths[(int) $m[2]] = $m[3];
+            if (str_starts_with($line, 'fl=') || str_starts_with($line, 'cfl=')) {
+                $isCallee = $line[0] === 'c';
+                [$fileId, $path] = $this->reference(substr($line, $isCallee ? 4 : 3), $this->plainFiles);
+                if ($path !== null) {
+                    $this->filePaths[$fileId] = $path;
                 }
 
                 if ($definedCallee !== null) {
-                    $this->fileIds[$definedCallee] = (int) $m[2];
+                    $this->fileIds[$definedCallee] = $fileId;
                     $definedCallee = null;
                 }
 
-                if ($m[1] === '' && $definedFunction !== null) {
-                    $this->fileIds[$definedFunction] = (int) $m[2];
-                    $definedFunction = null;
+                if ($isCallee) {
+                    continue;
                 }
 
+                // A file applies to every function defined after it until the next fl=.
+                foreach ($awaitingFile as $id) {
+                    $this->fileIds[$id] = $fileId;
+                }
+
+                $awaitingFile = [];
                 continue;
             }
 
-            if (preg_match('/^fn=\((\d+)\)(?:\s+(.+))?$/', $line, $m)) {
-                if (isset($m[2])) {
-                    $this->names[(int) $m[1]] = $m[2];
-                    $definedFunction = (int) $m[1];
+            if (str_starts_with($line, 'fn=')) {
+                [$id, $name] = $this->reference(substr($line, 3), $this->plainFunctions);
+                if ($name !== null) {
+                    $this->names[$id] = $name;
+                    $awaitingFile[] = $id;
                 }
 
-                $this->enterBlock((int) $m[1], $self, $callCost, $calleeCount, $expected === null ? '' : hash_final($expected));
+                $this->enterBlock($id, $self, $callCost, $calleeCount, $expected === null ? '' : hash_final($expected));
                 $self = 0;
                 $callCost = 0;
                 $calleeCount = 0;
@@ -363,7 +383,7 @@ final class CachegrindAnalyzer
         $timeToMs = null;
         if ($offset !== null) {
             fseek($handle, $offset);
-            $line = (string) fgets($handle);
+            $line = ltrim((string) fgets($handle));
             $columns = preg_split('/\s+/', trim(substr($line, strlen('events:'))));
             foreach ($columns ?: [] as $i => $col) {
                 if (preg_match('/^Time_\((\d*)(ns|us|µs|ms|s)\)$/', $col, $unit)) {
@@ -392,22 +412,35 @@ final class CachegrindAnalyzer
         rewind($handle);
         $newlines = 0;
         $eventsOffset = null;
-        $tail = "\n";
-        $tailStart = -1;
+        $carry = '';
+        $carryStart = 0;
         while (! feof($handle)) {
-            $chunk = (string) fread($handle, self::CHUNK_SIZE);
+            $chunk = (string) fread($handle, self::SCAN_CHUNK_SIZE);
             $newlines += substr_count($chunk, "\n");
-            $buffer = $tail . $chunk;
-            $found = strrpos($buffer, "\nevents:");
-            if ($found !== false) {
-                $eventsOffset = $tailStart + $found + 1;
+            $buffer = $carry . $chunk;
+            $cut = strrpos($buffer, "\n");
+            if ($cut === false) {
+                $carry = $buffer;
+                continue;
             }
 
-            $tail = substr($buffer, -strlen("\nevents:"));
-            $tailStart += strlen($buffer) - strlen($tail);
+            $eventsOffset = $this->lastEventsOffset(substr($buffer, 0, $cut + 1), $carryStart) ?? $eventsOffset;
+            $carryStart += $cut + 1;
+            $carry = substr($buffer, $cut + 1);
         }
 
+        $eventsOffset = $this->lastEventsOffset($carry, $carryStart) ?? $eventsOffset;
+
         return [$newlines + 1, $eventsOffset];
+    }
+
+    private function lastEventsOffset(string $lines, int $start): int|null
+    {
+        if (! preg_match_all('/^[ \t]*events:/m', $lines, $matches, PREG_OFFSET_CAPTURE)) {
+            return null;
+        }
+
+        return $start + $matches[0][array_key_last($matches[0])][1];
     }
 
     /**
@@ -421,7 +454,7 @@ final class CachegrindAnalyzer
         $position = (int) ftell($handle);
         $carry = '';
         while ($position > 0) {
-            $length = min(self::BACKWARD_CHUNK_SIZE, $position);
+            $length = min(self::CHUNK_SIZE, $position);
             $position -= $length;
             fseek($handle, $position);
             $lines = explode("\n", (string) fread($handle, $length) . $carry);
@@ -432,6 +465,24 @@ final class CachegrindAnalyzer
         }
 
         yield $carry;
+    }
+
+    /**
+     * Resolves `(N) name`, `(N)` or an uncompressed `name`; uncompressed names get negative ids.
+     *
+     * @param array<string, int> $plain
+     *
+     * @return array{int, string|null} id, and the name when this record defines it
+     */
+    private function reference(string $value, array &$plain): array
+    {
+        if (preg_match('/^\((\d+)\)(?:\s+(.+))?$/', $value, $m)) {
+            return [(int) $m[1], $m[2] ?? null];
+        }
+
+        $plain[$value] ??= -1 - count($plain);
+
+        return [$plain[$value], $value];
     }
 
     private function enterBlock(int $id, int $self, int $callCost, int $calleeCount, string $expected): void

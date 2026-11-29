@@ -109,6 +109,30 @@ final class CachegrindAnalyzerTest extends TestCase
     }
 
     #[Test]
+    public function warnsAboutAppendedRunsBeforeACommentLine(): void
+    {
+        $fixture = dirname(__DIR__, 2) . '/fixtures/cachegrind_appended_comment_test.out';
+        $result = (new CachegrindAnalyzer())->analyze($fixture);
+
+        $this->assertStringContainsString('only the last one was analyzed', $result['warning'] ?? '');
+    }
+
+    #[Test]
+    public function analyzesUncompressedNamesAndIndentedHeaders(): void
+    {
+        $fixture = dirname(__DIR__, 2) . '/fixtures/cachegrind_uncompressed_test.out';
+        $analyzer = new CachegrindAnalyzer();
+        $result = $analyzer->analyze($fixture);
+
+        $this->assertSame(['work', '{main}'], array_column($result['bottleneck_functions'], 'function'));
+        $this->assertSame(0.007, $result['top_inclusive'][0]['inclusive_ms']);
+        $this->assertSame(2.0, $result['peak_memory_mb']);
+
+        $withVendor = $analyzer->analyze($fixture, 'acme/*');
+        $this->assertSame(['work', 'Acme\\Lib::second', 'Acme\\Lib::first', '{main}'], array_column($withVendor['bottleneck_functions'], 'function'));
+    }
+
+    #[Test]
     public function doesNotWarnAboutACommentBeforeTheHeader(): void
     {
         $fixture = dirname(__DIR__, 2) . '/fixtures/cachegrind_comment_header_test.out';

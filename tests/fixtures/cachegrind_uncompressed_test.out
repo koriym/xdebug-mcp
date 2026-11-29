@@ -1,0 +1,35 @@
+version: 1
+creator: xdebug 3.4.0 (PHP 8.4.23) (test fixture)
+cmd: /project/tests/fixtures/cachegrind_uncompressed_test.php
+part: 1
+positions: line
+
+  events: Time_(10ns) Memory_(bytes)
+
+fl=/project/vendor/acme/lib/Lib.php
+fn=Acme\Lib::first
+3 100 0
+
+fn=Acme\Lib::second
+8 200 0
+
+fl=/project/src/app.php
+fn=work
+3 400 0
+cfl=/project/vendor/acme/lib/Lib.php
+cfn=Acme\Lib::first
+calls=1 0 0
+4 100 0
+cfl=/project/vendor/acme/lib/Lib.php
+cfn=Acme\Lib::second
+calls=1 0 0
+5 200 0
+
+fn={main}
+1 50 0
+cfl=/project/src/app.php
+cfn=work
+calls=1 0 0
+9 700 0
+
+summary: 750 2097152
