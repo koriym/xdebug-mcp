@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `xprofile` adds `top_inclusive`, the functions that take the most time including their callees. Each function in `bottlenecks` and `top_inclusive` also has `calls`, `inclusive_percentage`, and `inclusive_ms`.
-- `xprofile` adds `warning` when Xdebug recorded calls out of call order, as it does with Fibers.
+- `xprofile` adds `warning` when Xdebug recorded calls out of call order, as it does with Fibers, or when the file holds several appended runs (`xdebug.profiler_append`). Only the last run is analyzed.
 
 ### Fixed
 - `xprofile` `bottlenecks` reports each function's self time as a share of the total execution time. The numbers differ from earlier releases, which mixed in the time of callees.

@@ -71,7 +71,7 @@
     },
     "warning": {
       "type": "string",
-      "description": "Present when Xdebug recorded calls out of call order, as it does with Fibers; times and percentages may be wrong"
+      "description": "Present when Xdebug recorded calls out of call order, as it does with Fibers, so times and percentages may be wrong, or when the file holds several appended runs and only the last was analyzed"
     },
     "context": {
       "type": "string",

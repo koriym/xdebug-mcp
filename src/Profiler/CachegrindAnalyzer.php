@@ -4,35 +4,49 @@ declare(strict_types=1);
 
 namespace Koriym\XdebugMcp\Profiler;
 
+use Generator;
+use HashContext;
 use Koriym\XdebugMcp\Utilities\VendorFilter;
 use RuntimeException;
 
 use function array_filter;
+use function array_key_last;
 use function array_keys;
 use function array_pop;
-use function array_slice;
 use function array_sum;
 use function arsort;
 use function count;
+use function end;
 use function explode;
 use function fclose;
+use function feof;
 use function fgets;
 use function file_exists;
 use function fopen;
+use function fread;
+use function fseek;
+use function ftell;
+use function hash_final;
+use function hash_init;
+use function hash_update;
+use function implode;
 use function in_array;
 use function is_readable;
+use function min;
 use function preg_match;
 use function preg_split;
+use function rewind;
 use function round;
-use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
 use function strlen;
 use function strpos;
 use function substr;
+use function substr_count;
 use function trim;
 
 use const ARRAY_FILTER_USE_KEY;
+use const SEEK_END;
 
 /**
  * @phpstan-type FunctionCost array{function: string, percentage: float, time_ms?: float, calls: int, inclusive_percentage: float, inclusive_ms?: float}
@@ -81,31 +95,39 @@ final class CachegrindAnalyzer
         'sqlite_query',
     ];
 
-    /** @var array<string, string> */
+    private const CHUNK_SIZE = 1048576;
+    private const BACKWARD_CHUNK_SIZE = 65536;
+    private const NEW_PROFILE = '==== NEW PROFILING FILE';
+    private const MULTIPLE_RUNS = 'The file holds several profiled runs; only the last one was analyzed.';
+
+    /** @var array<int, string> */
     private array $names = [];
 
-    /** @var array<string, string|null> */
-    private array $files = [];
+    /** @var array<int, int> Function id => file id */
+    private array $fileIds = [];
 
-    /** @var array<string, int> */
+    /** @var array<int, string> */
+    private array $filePaths = [];
+
+    /** @var array<int, int> */
     private array $selfCost = [];
 
-    /** @var array<string, int> */
+    /** @var array<int, int> */
     private array $inclusiveCost = [];
 
-    /** @var array<string, int> */
+    /** @var array<int, int> */
     private array $calls = [];
 
     /**
-     * Per finished subtree not yet claimed by its caller: function id => inclusive cost
-     * of its outermost occurrences inside that subtree, so recursion is counted once.
+     * Calls whose block has been read but whose callee blocks have not all been read yet,
+     * innermost last. Callee ids are compared as hashes so memory stays bounded by call depth.
      *
-     * @var list<array<string, int>>
+     * @var list<array{id: int, remaining: int, expected: string, actual: HashContext}>
      */
-    private array $pending = [];
+    private array $frames = [];
 
-    /** @var list<string> Function id at the root of each pending subtree */
-    private array $pendingRoots = [];
+    /** @var array<int, int> Function id => number of frames running it */
+    private array $active = [];
     private bool $inCallOrder = true;
 
     /**
@@ -122,13 +144,19 @@ final class CachegrindAnalyzer
             throw new RuntimeException("Profile file not found or not readable: {$profileFile}");
         }
 
+        $handle = fopen($profileFile, 'r');
+        if ($handle === false) {
+            throw new RuntimeException("Cannot open profile file: {$profileFile}");
+        }
+
         $this->names = [];
-        $this->files = [];
+        $this->fileIds = [];
+        $this->filePaths = [];
         $this->selfCost = [];
         $this->inclusiveCost = [];
         $this->calls = [];
-        $this->pending = [];
-        $this->pendingRoots = [];
+        $this->frames = [];
+        $this->active = [];
         $this->inCallOrder = true;
 
         /** @var Stats $stats */
@@ -147,126 +175,110 @@ final class CachegrindAnalyzer
             'optimization_suggestions' => [],
         ];
 
-        $timeColumn = 0;
-        $memoryColumn = null;
-        $timeToMs = null;
+        [$timeColumn, $memoryColumn, $timeToMs] = $this->readEvents($handle);
+        $stats['total_lines'] = $this->countLines($handle);
+
         $summaryTime = null;
         $measuredMemoryMb = null;
-        $newlineCount = 0;
+        $multipleRuns = false;
+        $partStarted = false;
 
-        $fileAliases = [];
-        $currentFile = null;
-        $calleeFile = null;
-        $calleeId = null;
+        $self = 0;
+        $callCost = 0;
+        $calleeCount = 0;
+        $expected = null;
+        $pendingCost = null;
+        $definedCallee = null;
+        $definedFunction = null;
 
-        $blockFunction = null;
-        $blockSelf = 0;
-        $blockCallCost = 0;
-        $blockCallees = [];
-        $nextIsCallCost = false;
-
-        $handle = fopen($profileFile, 'r');
-        if ($handle === false) {
-            throw new RuntimeException("Cannot open profile file: {$profileFile}");
-        }
-
-        while (($rawLine = fgets($handle)) !== false) {
-            if (str_ends_with($rawLine, "\n")) {
-                $newlineCount++;
+        // Xdebug writes a call's block after the blocks of its callees, so reading
+        // backwards visits every caller before its callees.
+        foreach ($this->linesBackwards($handle) as $rawLine) {
+            $line = trim($rawLine);
+            if ($line === '') {
+                continue;
             }
 
-            $line = trim($rawLine);
-
-            if (preg_match(self::COST_LINE, $line)) {
-                if ($blockFunction === null) {
-                    continue;
-                }
-
-                $cost = (int) (preg_split('/\s+/', $line)[$timeColumn + 1] ?? 0);
-                if ($nextIsCallCost) {
-                    $blockCallCost += $cost;
-                    $blockCallees[] = (string) $calleeId;
-                    $nextIsCallCost = false;
-                } else {
-                    $blockSelf += $cost;
+            if ($partStarted) {
+                if (! str_starts_with($line, self::NEW_PROFILE)) {
+                    $multipleRuns = true;
+                    break;
                 }
 
                 continue;
             }
 
+            if (preg_match(self::COST_LINE, $line)) {
+                $self += $pendingCost ?? 0;
+                $pendingCost = (int) (preg_split('/\s+/', $line)[$timeColumn + 1] ?? 0);
+                continue;
+            }
+
             if (str_starts_with($line, 'calls=')) {
+                $callCost += $pendingCost ?? 0;
+                $pendingCost = null;
+                $calleeCount++;
                 $stats['total_calls']++;
-                $nextIsCallCost = true;
+                continue;
+            }
+
+            $self += $pendingCost ?? 0;
+            $pendingCost = null;
+
+            if (preg_match('/^cfn=\((\d+)\)(?:\s+(.+))?$/', $line, $m)) {
+                $expected ??= hash_init('xxh3');
+                hash_update($expected, $m[1] . ',');
+                if (isset($m[2])) {
+                    $this->names[(int) $m[1]] = $m[2];
+                    $definedCallee = (int) $m[1];
+                }
+
                 continue;
             }
 
             if (preg_match('/^(c?)fl=\((\d+)\)(?:\s+(.+))?$/', $line, $m)) {
                 if (isset($m[3])) {
-                    $fileAliases[$m[2]] = $m[3];
+                    $this->filePaths[(int) $m[2]] = $m[3];
                 }
 
-                $file = $fileAliases[$m[2]] ?? null;
-                if ($m[1] === 'c') {
-                    $calleeFile = $file;
-                } else {
-                    $currentFile = $file;
-                    $calleeFile = $file;
+                if ($definedCallee !== null) {
+                    $this->fileIds[$definedCallee] = (int) $m[2];
+                    $definedCallee = null;
                 }
 
-                continue;
-            }
-
-            if (preg_match('/^cfn=\((\d+)\)(?:\s+(.+))?$/', $line, $m)) {
-                $calleeId = $m[1];
-                if (isset($m[2])) {
-                    $this->define($m[1], $m[2], $calleeFile);
+                if ($m[1] === '' && $definedFunction !== null) {
+                    $this->fileIds[$definedFunction] = (int) $m[2];
+                    $definedFunction = null;
                 }
 
                 continue;
             }
 
             if (preg_match('/^fn=\((\d+)\)(?:\s+(.+))?$/', $line, $m)) {
-                if ($blockFunction !== null) {
-                    $this->closeBlock($blockFunction, $blockSelf, $blockCallCost, $blockCallees);
-                }
-
                 if (isset($m[2])) {
-                    $this->define($m[1], $m[2], $currentFile);
+                    $this->names[(int) $m[1]] = $m[2];
+                    $definedFunction = (int) $m[1];
                 }
 
-                $blockFunction = isset($this->names[$m[1]]) ? $m[1] : null;
-                $blockSelf = 0;
-                $blockCallCost = 0;
-                $blockCallees = [];
-                $nextIsCallCost = false;
+                $this->enterBlock((int) $m[1], $self, $callCost, $calleeCount, $expected === null ? '' : hash_final($expected));
+                $self = 0;
+                $callCost = 0;
+                $calleeCount = 0;
+                $expected = null;
                 continue;
             }
 
-            if (str_starts_with($line, 'events:')) {
-                $columns = preg_split('/\s+/', trim(substr($line, strlen('events:'))));
-                foreach ($columns ?: [] as $i => $col) {
-                    if (preg_match('/^Time_\((\d*)(ns|us|µs|ms|s)\)$/', $col, $unit)) {
-                        $timeColumn = $i;
-                        $multiplier = $unit[1] === '' ? 1 : (int) $unit[1];
-                        $nsPerUnit = ['ns' => 1, 'us' => 1000, 'µs' => 1000, 'ms' => 1000000, 's' => 1000000000][$unit[2]];
-                        $timeToMs = $multiplier * $nsPerUnit / 1000000.0;
-                    } elseif (str_starts_with($col, 'Memory_(')) {
-                        $memoryColumn = $i;
-                    }
-                }
-
+            if (str_starts_with($line, 'version:')) {
+                $partStarted = true;
                 continue;
             }
 
-            if (! str_starts_with($line, 'summary:')) {
+            if (! str_starts_with($line, 'summary:') || $summaryTime !== null) {
                 continue;
             }
 
             $summaryCols = preg_split('/\s+/', trim(substr($line, strlen('summary:')))) ?: [];
-            if (isset($summaryCols[$timeColumn])) {
-                $summaryTime = (int) $summaryCols[$timeColumn];
-            }
-
+            $summaryTime = (int) ($summaryCols[$timeColumn] ?? 0);
             if ($memoryColumn === null || ! isset($summaryCols[$memoryColumn])) {
                 continue;
             }
@@ -276,15 +288,10 @@ final class CachegrindAnalyzer
 
         fclose($handle);
 
-        if ($blockFunction !== null) {
-            $this->closeBlock($blockFunction, $blockSelf, $blockCallCost, $blockCallees);
-        }
-
-        $stats['total_lines'] = $newlineCount + 1;
-
         $listed = [];
         foreach ($this->names as $id => $name) {
-            if (! $this->shouldIncludeProfileFile($this->files[$id] ?? null, $includeVendor)) {
+            $file = isset($this->fileIds[$id]) ? ($this->filePaths[$this->fileIds[$id]] ?? null) : null;
+            if (! $this->shouldIncludeProfileFile($file, $includeVendor)) {
                 continue;
             }
 
@@ -304,15 +311,24 @@ final class CachegrindAnalyzer
             $listed[$id] = true;
         }
 
-        if (! $this->inCallOrder) {
-            $stats['warning'] = self::OUT_OF_ORDER;
+        $warnings = [];
+        if (! $this->inCallOrder || $this->frames !== []) {
+            $warnings[] = self::OUT_OF_ORDER;
         }
 
-        $totalCost = $summaryTime !== null && $summaryTime > 0 ? $summaryTime : array_sum($this->selfCost);
+        if ($multipleRuns) {
+            $warnings[] = self::MULTIPLE_RUNS;
+        }
+
+        if ($warnings !== []) {
+            $stats['warning'] = implode(' ', $warnings);
+        }
+
         if ($measuredMemoryMb !== null) {
             $stats['peak_memory_mb'] = $measuredMemoryMb;
         }
 
+        $totalCost = $summaryTime !== null && $summaryTime > 0 ? $summaryTime : array_sum($this->selfCost);
         if ($totalCost <= 0) {
             return $stats;
         }
@@ -328,65 +344,121 @@ final class CachegrindAnalyzer
 
         $stats['bottleneck_functions'] = $this->top($this->selfCost, $listed, $totalCost, $timeToMs);
 
-        $inclusiveListed = array_filter($listed, fn (string $id): bool => $this->names[$id] !== '{main}', ARRAY_FILTER_USE_KEY);
+        $inclusiveListed = array_filter($listed, fn (int $id): bool => $this->names[$id] !== '{main}', ARRAY_FILTER_USE_KEY);
         $stats['top_inclusive'] = $this->top($this->inclusiveCost, $inclusiveListed, $totalCost, $timeToMs);
 
         return $stats;
     }
 
-    private function define(string $id, string $name, string|null $file): void
+    /**
+     * @param resource $handle
+     *
+     * @return array{int, int|null, float|null} time column, memory column, milliseconds per time unit
+     */
+    private function readEvents($handle): array
     {
-        if (isset($this->names[$id])) {
+        $timeColumn = 0;
+        $memoryColumn = null;
+        $timeToMs = null;
+        while (($line = fgets($handle)) !== false) {
+            if (str_starts_with($line, 'fn=')) {
+                break;
+            }
+
+            if (! str_starts_with($line, 'events:')) {
+                continue;
+            }
+
+            $columns = preg_split('/\s+/', trim(substr($line, strlen('events:'))));
+            foreach ($columns ?: [] as $i => $col) {
+                if (preg_match('/^Time_\((\d*)(ns|us|µs|ms|s)\)$/', $col, $unit)) {
+                    $timeColumn = $i;
+                    $multiplier = $unit[1] === '' ? 1 : (int) $unit[1];
+                    $nsPerUnit = ['ns' => 1, 'us' => 1000, 'µs' => 1000, 'ms' => 1000000, 's' => 1000000000][$unit[2]];
+                    $timeToMs = $multiplier * $nsPerUnit / 1000000.0;
+                } elseif (str_starts_with($col, 'Memory_(')) {
+                    $memoryColumn = $i;
+                }
+            }
+
+            break;
+        }
+
+        return [$timeColumn, $memoryColumn, $timeToMs];
+    }
+
+    /** @param resource $handle */
+    private function countLines($handle): int
+    {
+        rewind($handle);
+        $newlines = 0;
+        while (! feof($handle)) {
+            $newlines += substr_count((string) fread($handle, self::CHUNK_SIZE), "\n");
+        }
+
+        return $newlines + 1;
+    }
+
+    /**
+     * @param resource $handle
+     *
+     * @return Generator<int, string>
+     */
+    private function linesBackwards($handle): Generator
+    {
+        fseek($handle, 0, SEEK_END);
+        $position = (int) ftell($handle);
+        $carry = '';
+        while ($position > 0) {
+            $length = min(self::BACKWARD_CHUNK_SIZE, $position);
+            $position -= $length;
+            fseek($handle, $position);
+            $lines = explode("\n", (string) fread($handle, $length) . $carry);
+            $carry = $lines[0];
+            for ($i = count($lines) - 1; $i > 0; $i--) {
+                yield $lines[$i];
+            }
+        }
+
+        yield $carry;
+    }
+
+    private function enterBlock(int $id, int $self, int $callCost, int $calleeCount, string $expected): void
+    {
+        $this->selfCost[$id] = ($this->selfCost[$id] ?? 0) + $self;
+        $this->calls[$id] = ($this->calls[$id] ?? 0) + 1;
+        $this->inclusiveCost[$id] ??= 0;
+        if (($this->active[$id] ?? 0) === 0) {
+            $this->inclusiveCost[$id] += $self + $callCost;
+        }
+
+        $caller = array_key_last($this->frames);
+        if ($caller !== null) {
+            hash_update($this->frames[$caller]['actual'], $id . ',');
+            $this->frames[$caller]['remaining']--;
+        }
+
+        if ($calleeCount > 0) {
+            $this->frames[] = ['id' => $id, 'remaining' => $calleeCount, 'expected' => $expected, 'actual' => hash_init('xxh3')];
+            $this->active[$id] = ($this->active[$id] ?? 0) + 1;
+
             return;
         }
 
-        $this->names[$id] = $name;
-        $this->files[$id] = $file;
-    }
-
-    /**
-     * Xdebug writes one block per call, after the blocks of its callees, so a block
-     * claims the most recent unclaimed subtrees as its children.
-     *
-     * @param list<string> $callees
-     */
-    private function closeBlock(string $id, int $self, int $callCost, array $callees): void
-    {
-        $inclusive = $self + $callCost;
-        $this->selfCost[$id] = ($this->selfCost[$id] ?? 0) + $self;
-        $this->calls[$id] = ($this->calls[$id] ?? 0) + 1;
-
-        $merged = [];
-        $claimed = [];
-        $count = count($callees);
-        if ($count > 0 && array_slice($this->pendingRoots, -$count) === $callees) {
-            for ($i = 0; $i < $count; $i++) {
-                $claimed[] = array_pop($this->pending);
-                array_pop($this->pendingRoots);
+        while (($frame = end($this->frames)) !== false && $frame['remaining'] === 0) {
+            array_pop($this->frames);
+            $this->active[$frame['id']]--;
+            if (hash_final($frame['actual']) === $frame['expected']) {
+                continue;
             }
-        } elseif ($count > 0) {
+
             $this->inCallOrder = false;
         }
-
-        while (($child = array_pop($claimed)) !== null) {
-            if (count($child) > count($merged)) {
-                [$merged, $child] = [$child, $merged];
-            }
-
-            foreach ($child as $fn => $cost) {
-                $merged[$fn] = ($merged[$fn] ?? 0) + $cost;
-            }
-        }
-
-        $this->inclusiveCost[$id] = ($this->inclusiveCost[$id] ?? 0) + $inclusive - ($merged[$id] ?? 0);
-        $merged[$id] = $inclusive;
-        $this->pending[] = $merged;
-        $this->pendingRoots[] = $id;
     }
 
     /**
-     * @param array<string, int>  $costs
-     * @param array<string, true> $listed
+     * @param array<int, int>  $costs
+     * @param array<int, true> $listed
      *
      * @return list<FunctionCost>
      */

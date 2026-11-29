@@ -97,6 +97,18 @@ final class CachegrindAnalyzerTest extends TestCase
     }
 
     #[Test]
+    public function analyzesOnlyTheLastOfAppendedRuns(): void
+    {
+        $fixture = dirname(__DIR__, 2) . '/fixtures/cachegrind_appended_test.out';
+        $result = (new CachegrindAnalyzer())->analyze($fixture);
+
+        $this->assertSame(['b', 'php::usleep'], array_column($result['top_inclusive'], 'function'));
+        $this->assertSame(2.625, $result['execution_time_ms']);
+        $this->assertSame(2, $result['total_calls']);
+        $this->assertStringContainsString('only the last one was analyzed', $result['warning'] ?? '');
+    }
+
+    #[Test]
     public function returnsEmptyListsWhenNoTimeWasRecorded(): void
     {
         $fixture = dirname(__DIR__, 2) . '/fixtures/cachegrind_zero_test.out';
