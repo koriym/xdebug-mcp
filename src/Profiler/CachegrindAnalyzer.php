@@ -11,7 +11,6 @@ use function array_filter;
 use function array_keys;
 use function array_pop;
 use function array_slice;
-use function array_splice;
 use function array_sum;
 use function arsort;
 use function count;
@@ -310,15 +309,17 @@ final class CachegrindAnalyzer
         }
 
         $totalCost = $summaryTime !== null && $summaryTime > 0 ? $summaryTime : array_sum($this->selfCost);
+        if ($measuredMemoryMb !== null) {
+            $stats['peak_memory_mb'] = $measuredMemoryMb;
+        }
+
         if ($totalCost <= 0) {
             return $stats;
         }
 
         $stats['execution_time_ms'] = $timeToMs !== null ? round($totalCost * $timeToMs, 3) : round($totalCost / 50000, 2);
 
-        if ($measuredMemoryMb !== null) {
-            $stats['peak_memory_mb'] = $measuredMemoryMb;
-        } else {
+        if ($measuredMemoryMb === null) {
             $baseMemory = 2.5;
             $functionMemory = $stats['functions_count'] * 0.1;
             $callMemory = $stats['total_calls'] * 0.001;
@@ -359,8 +360,10 @@ final class CachegrindAnalyzer
         $claimed = [];
         $count = count($callees);
         if ($count > 0 && array_slice($this->pendingRoots, -$count) === $callees) {
-            $claimed = array_splice($this->pending, -$count);
-            array_splice($this->pendingRoots, -$count);
+            for ($i = 0; $i < $count; $i++) {
+                $claimed[] = array_pop($this->pending);
+                array_pop($this->pendingRoots);
+            }
         } elseif ($count > 0) {
             $this->inCallOrder = false;
         }

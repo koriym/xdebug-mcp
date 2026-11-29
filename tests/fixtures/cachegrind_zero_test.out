@@ -10,4 +10,4 @@ fl=(1) /project/tests/fixtures/cachegrind_zero_test.php
 fn=(1) {main}
 1 0 0
 
-summary: 0 0
+summary: 0 2097152

@@ -105,6 +105,7 @@ final class CachegrindAnalyzerTest extends TestCase
 
         $this->assertSame([], $result['bottleneck_functions']);
         $this->assertSame([], $result['top_inclusive']);
+        $this->assertSame(2.0, $result['peak_memory_mb']);
     }
 
     #[Test]
