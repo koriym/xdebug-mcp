@@ -46,7 +46,7 @@ function showHelp(string $scriptName): void
     echo "  $scriptName --json -- php script.php | jq '.bottlenecks'\n";
     echo "\n";
     echo "OUTPUT:\n";
-    echo "  Default: Human-readable with KCachegrind suggestions\n";
+    echo "  Default: Human-readable with a cachegrind viewer suggestion\n";
     echo "  --json: Compact JSON with short keys (file, lines, bottlenecks, etc.)\n";
     echo "  Schema: https://koriym.github.io/xdebug-mcp/schemas/xprofile.json\n";
     echo "\n";
@@ -250,7 +250,23 @@ function displayHumanReadableProfile(array $result): void
     displayTopFunctions('🌳 Top functions including callees:', $result['top_inclusive'], 'inclusive_percentage', 'inclusive_ms');
 
     echo "\n💡 claude \"Analyze {$result['profile_file']}\"\n";
-    echo "💡 kcachegrind {$result['profile_file']}\n";
+    echo "💡 " . viewerHint($result['profile_file']) . "\n";
+}
+
+function viewerHint(string $profileFile): string
+{
+    $paths = explode(PATH_SEPARATOR, getenv('PATH') ?: '');
+    foreach (['qcachegrind', 'kcachegrind'] as $viewer) {
+        foreach ($paths as $dir) {
+            if ($dir !== '' && is_executable($dir . DIRECTORY_SEPARATOR . $viewer)) {
+                return "{$viewer} {$profileFile}";
+            }
+        }
+    }
+
+    $install = PHP_OS_FAMILY === 'Darwin' ? 'brew install qcachegrind' : 'install kcachegrind or qcachegrind';
+
+    return "{$install} to browse {$profileFile}";
 }
 
 function displayTopFunctions(string $title, array $functions, string $percentageKey, string $timeKey): void

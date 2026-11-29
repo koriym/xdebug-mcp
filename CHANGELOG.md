@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `xprofile` `bottlenecks` reports each function's self time as a share of the total execution time. The numbers differ from earlier releases, which mixed in the time of callees.
 - `xprofile` with vendor excluded keeps the time of vendor callees in the caller's time, and no longer hides functions whose names merely contain `require` or `include`.
 - `xprofile` counts file inclusions (`include::`, `require::`) as internal functions, so `user_functions` and `internal_functions` change.
+- `xprofile` suggests the cachegrind viewer found on `PATH` (`qcachegrind` or `kcachegrind`), or how to install one, instead of always suggesting `kcachegrind`.
 
 ## [0.15.0] - 2026-11-18
 
