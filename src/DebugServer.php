@@ -2360,7 +2360,14 @@ final class DebugServer
         }
 
         $this->say('🔄 Restarting from the beginning');
-        // Kill before cleanup's detach, which would let the script run on to its end.
+        // Stop before cleanup's detach, which would let the script run on to its end.
+        // Xdebug ends the script itself, which also reaches a PHP inside a container.
+        try {
+            $this->sendCommand('stop');
+        } catch (Throwable) {
+            // Connection already gone; the kill below still stops a local target.
+        }
+
         $this->process?->kill();
         $this->emergencyCleanup();
         $restart();
