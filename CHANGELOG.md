@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `xprofile` adds `top_inclusive`, the functions that take the most time including their callees. Each function in `bottlenecks` and `top_inclusive` also has `calls`, `inclusive_percentage`, and `inclusive_ms`.
 - `xprofile` adds `warning` when Xdebug recorded calls out of call order, as it does with Fibers, or when the file holds several appended runs (`xdebug.profiler_append`). Only the last run is analyzed.
 
+### Changed
+- README is shorter and opens with a demo GIF. The CLI reference moved to `docs/cli.md`, and the MCP server, Docker, and legacy PHP setup moved to `docs/advanced.md`.
+
 ### Fixed
 - `xrepl` command `r` stops the current run before starting again, so the code after the breakpoint does not run.
 - `xprofile` `bottlenecks` reports each function's self time as a share of the total execution time. The numbers differ from earlier releases, which mixed in the time of callees.
