@@ -7,7 +7,7 @@
 [![Packagist](https://img.shields.io/packagist/v/koriym/xdebug-mcp)](https://packagist.org/packages/koriym/xdebug-mcp)
 [![CI](https://github.com/koriym/xdebug-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/koriym/xdebug-mcp/actions/workflows/ci.yml)
 
-One command runs your script under Xdebug and returns what happened as JSON: the stack, the variables, the trace. Your AI assistant reads it, or you do.
+One command runs your script under Xdebug and reports what happened: the stack, the variables, the trace. Your AI assistant reads it as schema-backed JSON; see the [CLI reference](docs/cli.md#output) for which tools need `--json`.
 
 ![xstep stops at a line and returns the stack and variables as JSON](docs/images/xstep.gif)
 
@@ -87,7 +87,7 @@ xrepl --break="demo/buggy.php:34" -- php demo/buggy.php
 ## Learn More
 
 - [CLI reference](docs/cli.md): options, JSON output, vendor filtering, xrepl commands
-- [Advanced setup](docs/advanced.md): MCP server, Docker, legacy PHP (7.x / 5.x)
+- [Advanced setup](docs/advanced.md): MCP server, Docker, older PHP versions
 - [Troubleshooting](https://koriym.github.io/xdebug-mcp/TROUBLESHOOTING)
 - [Forward Trace guide](https://koriym.github.io/xdebug-mcp/debug-guidelines/): the debugging method behind the tools
 - [llms.txt](https://koriym.github.io/xdebug-mcp/llms.txt): documentation for LLMs

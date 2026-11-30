@@ -29,7 +29,7 @@ The server speaks the stateless 2026-07-28 protocol revision (handshake-less, di
 
 ## Docker
 
-All tools work with Docker, Podman, and Kubectl:
+`xstep`, `xrepl`, `xtrace`, `xprofile`, `xback`, and `xcompare` work with Docker, Podman, and Kubectl. `xcoverage` runs on the host only.
 
 ```bash
 xstep --break="/app/script.php:42" -- \
@@ -40,9 +40,9 @@ xtrace -- docker compose run --rm php php /app/script.php
 
 The tools automatically detect container runtime and configure Xdebug networking. See [tests/docker/README.md](../tests/docker/README.md) for details.
 
-## Legacy PHP (7.x / 5.x)
+## Older PHP Versions
 
-While xdebug-mcp itself requires PHP 8.2+, it can debug older PHP versions as long as a compatible Xdebug 3.x release is installed on the target PHP. Specify the target PHP binary after `--`:
+While xdebug-mcp itself requires PHP 8.2+, it can debug older PHP versions as long as an Xdebug 3.x release that supports it is installed on the target PHP. Specify the target PHP binary after `--`:
 
 ```bash
 xtrace -- /opt/homebrew/opt/php@7.2/bin/php legacy_app.php
@@ -60,14 +60,7 @@ xback --break="legacy_app.php:30" --php=/path/to/php7.2 -- php legacy_app.php
 
 When the target is named explicitly — an absolute path, a versioned name such as `php8.2`, or `--php=` — it is asked about its own Xdebug: if its `php.ini` already loads Xdebug, nothing is injected; otherwise an Xdebug build matching the *target's* version is looked up. An extension built for another PHP version is never pushed into it, and when no matching build exists the run fails with a message naming the target version. A bare `php` is assumed to be the interpreter running the tool, so if your `PATH` resolves `php` to a different version than the one running xdebug-mcp, name that interpreter explicitly.
 
-| Xdebug | Supported PHP |
-| -------- | --------------- |
-| 3.0-3.1 | PHP 5.4 - 8.0 |
-| 3.2 | PHP 5.6 - 8.3 |
-| 3.3 | PHP 7.0 - 8.4 |
-| 3.4 | PHP 7.4 - 8.5 |
-
-See [Xdebug compatibility](https://xdebug.org/docs/compat) for details.
+See [Xdebug compatibility](https://xdebug.org/docs/compat) for which PHP versions each Xdebug release supports.
 
 ## Tool Discoverability Tests
 
