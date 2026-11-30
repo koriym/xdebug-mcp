@@ -6,6 +6,10 @@ This folder contains documentation, guides, and presentation materials for the P
 
 ## 📄 Documentation Files
 
+### Reference
+- **`cli.md`** - CLI examples, JSON output, vendor filtering, xrepl commands
+- **`advanced.md`** - MCP server, Docker, legacy PHP
+
 ### Debugging Guides
 - **`debug_guideline_for_ai.md`** - AI assistant debugging methodology and Forward Trace™ concepts
 - **`debug_guideline_for_humans.md`** - Human developer workflow and practical usage patterns
@@ -29,6 +33,7 @@ This folder contains documentation, guides, and presentation materials for the P
   - `title.jpg` - Main presentation title image
   - `logo.jpeg` - Project logo
   - `interactive-debugger.png` - Interactive debugger screenshot
+  - `xstep.gif`, `xrepl.gif` - README demos, rendered from the `.tape` files with [VHS](https://github.com/charmbracelet/vhs)
 - **`css/`** - Stylesheets for documentation
   - `semantic-portal.css` - Semantic styling for web documentation
 
